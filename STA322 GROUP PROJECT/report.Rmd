@@ -1,0 +1,235 @@
+---
+title: "Kenya Agricultural Commodity Prices: Interactive Dashboard Report"
+subtitle: "STA322 – CMDA III Group 43 Project"
+author: "Mumina"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: flatly
+    highlight: tango
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 10, fig.height = 5)
+library(tidyverse)
+library(plotly)
+library(DT)
+library(knitr)
+library(scales)
+
+df <- read_csv("kenya_food_prices.csv")
+df <- df %>% filter(!is.na(price))
+```
+
+---
+
+# Introduction
+
+Food price volatility is a critical concern for food security across Kenya. This project develops an **interactive Shiny/Flexdashboard application** to visualize and explore Kenya's agricultural commodity price data over time. The dashboard enables users to interactively filter by market location, commodity type, and product category — providing actionable insights for policymakers, researchers, and consumers.
+
+The dataset used is sourced from the **WFP (World Food Programme) Kenya Food Prices** database, covering multiple markets and commodities across the country.
+
+---
+
+# Dataset Overview
+
+## Source and Structure
+
+```{r dataset-overview}
+cat("Rows:", nrow(df), "\n")
+cat("Columns:", ncol(df), "\n")
+cat("Date range:", as.character(min(df$date)), "to", as.character(max(df$date)), "\n")
+cat("Number of markets:", n_distinct(df$market), "\n")
+cat("Number of commodities:", n_distinct(df$commodity), "\n")
+cat("Number of categories:", n_distinct(df$category), "\n")
+```
+
+## Variable Descriptions
+
+```{r variable-table, echo=FALSE}
+var_desc <- data.frame(
+  Variable = c("date", "admin1", "admin2", "market", "category", "commodity",
+               "unit", "pricetype", "currency", "price", "usdprice"),
+  Type = c("Date", "Character", "Character", "Character", "Character", "Character",
+           "Character", "Character", "Character", "Numeric", "Numeric"),
+  Description = c(
+    "Date of price observation",
+    "Province/region (e.g. Coast, Eastern)",
+    "District (e.g. Mombasa, Kitui)",
+    "Market location name",
+    "Commodity category (e.g. cereals, pulses)",
+    "Specific commodity (e.g. Maize, Beans)",
+    "Unit of measurement (e.g. KG, 90 KG)",
+    "Wholesale or Retail price",
+    "Currency (KES)",
+    "Price in Kenyan Shillings",
+    "Price in US Dollars"
+  )
+)
+kable(var_desc, caption = "Dataset Variable Descriptions")
+```
+
+## Summary Statistics
+
+```{r summary-stats}
+df %>%
+  group_by(category) %>%
+  summarise(
+    `Commodities` = n_distinct(commodity),
+    `Markets` = n_distinct(market),
+    `Avg Price (KES)` = round(mean(price, na.rm = TRUE), 2),
+    `Min Price (KES)` = round(min(price, na.rm = TRUE), 2),
+    `Max Price (KES)` = round(max(price, na.rm = TRUE), 2),
+    `Records` = n()
+  ) %>%
+  arrange(desc(Records)) %>%
+  kable(caption = "Summary Statistics by Category")
+```
+
+---
+
+# Exploratory Data Analysis
+
+## Price Distribution by Category
+
+```{r price-by-category, fig.cap="Box plot of commodity prices across categories"}
+p <- df %>%
+  group_by(category) %>%
+  mutate(median_price = median(price)) %>%
+  ungroup() %>%
+  ggplot(aes(x = reorder(category, median_price), y = price, fill = category)) +
+  geom_boxplot(outlier.alpha = 0.3, show.legend = FALSE) +
+  coord_flip() +
+  scale_y_log10(labels = comma) +
+  theme_minimal() +
+  labs(title = "Price Distribution by Commodity Category",
+       x = NULL, y = "Price (KES, log scale)")
+
+ggplotly(p)
+```
+
+## Top 10 Most Expensive Commodities
+
+```{r top-commodities, fig.cap="Average price of top 10 commodities"}
+top_commodities <- df %>%
+  group_by(commodity, category) %>%
+  summarise(avg_price = mean(price, na.rm = TRUE), .groups = "drop") %>%
+  arrange(desc(avg_price)) %>%
+  head(10)
+
+p <- ggplot(top_commodities,
+            aes(x = reorder(commodity, avg_price), y = avg_price, fill = category)) +
+  geom_col() +
+  coord_flip() +
+  scale_y_continuous(labels = comma) +
+  theme_minimal() +
+  labs(title = "Top 10 Commodities by Average Price",
+       x = NULL, y = "Average Price (KES)", fill = "Category")
+
+ggplotly(p)
+```
+
+## Price Trends Over Time
+
+```{r price-trends, fig.cap="National average food price trend over time"}
+trend_data <- df %>%
+  mutate(year_month = floor_date(date, "month")) %>%
+  group_by(year_month, category) %>%
+  summarise(avg_price = mean(price, na.rm = TRUE), .groups = "drop")
+
+p <- ggplot(trend_data, aes(x = year_month, y = avg_price, color = category)) +
+  geom_line(linewidth = 0.7, alpha = 0.8) +
+  scale_y_continuous(labels = comma) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(title = "Average Food Prices Over Time by Category",
+       x = "Date", y = "Average Price (KES)", color = "Category")
+
+ggplotly(p)
+```
+
+## Market Coverage
+
+```{r market-coverage, fig.cap="Number of commodity records per market (top 20)"}
+market_counts <- df %>%
+  count(market) %>%
+  arrange(desc(n)) %>%
+  head(20)
+
+p <- ggplot(market_counts, aes(x = reorder(market, n), y = n)) +
+  geom_col(fill = "#2c3e50") +
+  coord_flip() +
+  scale_y_continuous(labels = comma) +
+  theme_minimal() +
+  labs(title = "Top 20 Markets by Number of Price Records",
+       x = NULL, y = "Number of Records")
+
+ggplotly(p)
+```
+
+---
+
+# Dashboard Design
+
+## Architecture
+
+The interactive dashboard was built using **R Flexdashboard** with **Shiny** runtime, allowing real-time reactivity. The application consists of:
+
+- **Sidebar panel** — filter controls (market, commodity, category)
+- **Value box row** — summary statistics (average, min, max price, record count)
+- **Tabbed panel** — four interactive visualizations and a data table
+
+## Key Components
+
+| Component | Library | Purpose |
+|---|---|---|
+| Layout | `flexdashboard` | Multi-panel dashboard structure |
+| Interactivity | `shiny` | Reactive filtering and UI updates |
+| Charts | `ggplot2` + `plotly` | Interactive time-series and bar charts |
+| Data Table | `DT` | Searchable, filterable data grid |
+| Data Processing | `tidyverse` | Data wrangling and transformation |
+
+## Features Implemented
+
+1. **Linked dropdowns** — commodity choices update automatically based on selected market, preventing empty selections
+2. **Price trend chart** — time-series with smoothed trend line (LOESS) and confidence interval
+3. **Market comparison chart** — horizontal bar chart comparing average prices across all markets for the selected commodity, with the selected market highlighted in red
+4. **Price by category chart** — shows commodity prices within the selected market grouped by category
+5. **Summary value boxes** — average, minimum, and maximum price displayed at a glance
+6. **Download button** — allows users to export the filtered data as a CSV file
+7. **Empty data guard** — prevents errors when a market/commodity combination has no records
+
+---
+
+# Challenges and Solutions
+
+| Challenge | Solution |
+|---|---|
+| Dashboard showed blank white page | Added proper flexdashboard layout dividers (`###`, `Column`, `Sidebar`) |
+| Raw code rendered as text | Used RStudio's `Ctrl+Alt+I` to insert chunks; avoided copy-pasting backticks |
+| "argument 1 is not a vector" error | Removed `as.Date()` conversion since `read_csv` already parsed dates correctly |
+| Empty market/commodity combinations | Added `nrow(data) == 0` guard in `renderPlotly` and `observeEvent` to link dropdowns |
+| "could not find function filtered_data" | Moved `reactive()` definition before the render functions that use it |
+
+---
+
+# Conclusion
+
+This project successfully developed an interactive dashboard for exploring Kenya's agricultural commodity price data. The application enables dynamic, user-driven analysis of price trends across markets and commodities — providing a platform for identifying food price patterns, market disparities, and commodity price volatility over time.
+
+The dashboard is particularly relevant in the Kenyan context where food price fluctuations directly affect household food security, and where data-driven tools can support evidence-based policy responses.
+
+---
+
+# References
+
+- WFP Kenya Food Prices Dataset
+- Flexdashboard documentation: https://pkgs.rstudio.com/flexdashboard/
+- Mastering Shiny: https://mastering-shiny.org/index.html
+- R Graphics Gallery: https://r-graph-gallery.com/
+- EPIR Handbook (Flexdashboard): https://www.epirhandbook.com/en/new_pages/flexdashboard.html

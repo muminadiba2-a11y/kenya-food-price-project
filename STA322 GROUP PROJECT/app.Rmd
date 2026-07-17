@@ -1,0 +1,97 @@
+---
+title: "Kenya Agricultural Commodity Prices Dashboard"
+output: 
+  flexdashboard::flex_dashboard:
+    orientation: columns
+    vertical_layout: fill
+runtime: shiny
+---
+```{r}
+library(flexdashboard)
+library(tidyverse)
+library(plotly)
+library(DT)
+
+df <- read_csv("kenya_food_prices.csv")
+df <- df %>% filter(!is.na(price))
+
+```
+Sidebar {.sidebar}
+-------------------------------------
+```{r}
+selectInput("market_choice", "Select Market Location:",
+            choices = sort(unique(df$market)),
+            selected = sort(unique(df$market))[1])
+
+observeEvent(input$market_choice, {
+  available_commodities <- df %>%
+    filter(market == input$market_choice) %>%
+    pull(commodity) %>%
+    unique() %>%
+    sort()
+  updateSelectInput(session, "commodity_choice",
+                    choices = available_commodities,
+                    selected = available_commodities[1])
+})
+
+selectInput("commodity_choice", "Select Commodity Type:",
+            choices = sort(unique(df$commodity)),
+            selected = sort(unique(df$commodity))[1])
+
+filtered_data <- reactive({
+  df %>% 
+    filter(market == input$market_choice,
+           commodity == input$commodity_choice)
+})
+```
+
+Column
+-------------------------------------
+
+### Price Over Time
+
+```{r}
+renderPlotly({
+  data <- filtered_data()
+  
+  if(nrow(data) == 0) {
+    return(plotly_empty() %>% 
+             layout(title = "No data for this selection"))
+  }
+  
+  p <- ggplot(data, aes(x = date, y = price)) +
+    geom_line(color = "#2c3e50", linewidth = 0.8) +
+    geom_point(color = "#e74c3c", size = 1.2, alpha = 0.7) +
+    theme_minimal() +
+    labs(x = "Timeline", y = "Price (KES)")
+  ggplotly(p)
+})
+```
+
+### Average Price
+```{r}
+renderUI({
+  avg_val <- filtered_data() %>% 
+    summarise(avg = mean(price, na.rm = TRUE)) %>% 
+    pull(avg)
+  
+  valueBox(
+    value = if(is.nan(avg_val)) "No Data" else paste0("KES ", round(avg_val, 2)),
+    caption = paste("Average Price of", input$commodity_choice, "in", input$market_choice),
+    icon = "fa-calculator",
+    color = "info"
+  )
+})
+```
+### Data Table
+
+```{r}
+renderDT({
+  datatable(
+    filtered_data() %>% select(date, market, commodity, unit, price, currency),
+    options = list(pageLength = 5, scrollX = TRUE),
+    rownames = FALSE
+  )
+})
+```
+
